@@ -754,6 +754,13 @@ class LinuxVisualAdapter:
     ) -> AdapterVisualPreflightResult:
         root = target.root
         if root.descriptor.kind in {RootKind.DESKTOP, RootKind.DISPLAY}:
+            root_exists = (
+                self._scope_bounds(
+                    root,
+                    request.context.absolute_deadline_monotonic_ns,
+                )
+                is not None
+            )
             captured = target.focused_window
             matches = False
             if not isinstance(captured, UnsetType):
@@ -770,17 +777,13 @@ class LinuxVisualAdapter:
                         and current.focus_surface_id == surface_id
                         and _focus_identity(current.root) == captured
                     )
+            elif not getattr(self._native, "supports_window_focus_tracking", True):
+                matches = root_exists
             return AdapterVisualPreflightResult(
                 facts=AdapterFocusPreflightFacts(
                     kind="focus",
                     **({"active_root_id": root.descriptor.root_id, "focus_root_id": root.descriptor.root_id} if matches else {}),
-                    root_exists=(
-                        self._scope_bounds(
-                            root,
-                            request.context.absolute_deadline_monotonic_ns,
-                        )
-                        is not None
-                    ),
+                    root_exists=root_exists,
                     observed_at=_timestamp(),
                 )
             )

@@ -14,13 +14,16 @@ from computer_controller.contracts.adapters import (
     AdapterCaptureRequest,
     AdapterCursorRequest,
     AdapterEnumerateRootsRequest,
+    AdapterFocusPreflightTarget,
     AdapterGeometryRequest,
     AdapterKeyboardRequest,
     AdapterMethod,
     AdapterPlatform,
     AdapterPointerRequest,
+    AdapterVisualPreflightRequest,
     KeyboardOperation,
     PointerOperation,
+    VisualPreflightCheck,
 )
 from computer_controller.contracts.execution import (
     PreconditionCheck,
@@ -351,6 +354,38 @@ class WaylandPortalVisualNativeTests(unittest.TestCase):
 
         cur_res = adapter.get_system_cursor_position(AdapterCursorRequest(context=ctx))
         self.assertEqual((cur_res.position_desktop_px.x, cur_res.position_desktop_px.y), (960, 540))
+
+        desktop_root = build_root_record().model_copy(
+            update={
+                "provider_generation": roots_res.provider_generation,
+                "native_surface_identity": roots_res.roots[0].native_surface_identity,
+                "descriptor": build_root_record().descriptor.model_copy(
+                    update={
+                        "kind": RootKind.DESKTOP,
+                        "provider": WAYLAND_PORTAL_PROVIDER,
+                    }
+                ),
+            }
+        )
+        preflight_ctx = ctx.model_copy(
+            update={
+                "physical_input_token_id": "tok_test_wayland",
+                "lease_id": "lease_test_wayland",
+            }
+        )
+        focus_res = adapter.preflight_visual(
+            AdapterVisualPreflightRequest(
+                context=preflight_ctx,
+                target=AdapterFocusPreflightTarget(
+                    kind="focus",
+                    root=desktop_root,
+                    checks=[VisualPreflightCheck.FOCUS_OWNER],
+                ),
+            )
+        )
+        self.assertTrue(focus_res.facts.root_exists)
+        self.assertEqual(focus_res.facts.focus_root_id, desktop_root.descriptor.root_id)
+        self.assertEqual(focus_res.facts.active_root_id, desktop_root.descriptor.root_id)
 
     def test_factory_selection_logic(self) -> None:
         with mock.patch(

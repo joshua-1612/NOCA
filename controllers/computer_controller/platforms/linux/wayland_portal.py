@@ -754,6 +754,7 @@ class WaylandPortalVisualNative:
     provider = WAYLAND_PORTAL_PROVIDER
     input_backend = WAYLAND_PORTAL_INPUT_BACKEND
     capture_backend = WAYLAND_PORTAL_CAPTURE_BACKEND
+    supports_window_focus_tracking = False
 
     def __init__(
         self,
