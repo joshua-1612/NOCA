@@ -481,7 +481,7 @@ class PortalSessionBridge:
             "Response",
             expected_path,
             None,
-            Gio.DBusSignalFlags.NO_MATCH_RULE,
+            Gio.DBusSignalFlags.NONE,
             _on_response,
         )
         try:
@@ -568,7 +568,6 @@ class PortalSessionBridge:
                 "types": GLib.Variant("u", _SOURCE_MONITOR),
                 "multiple": GLib.Variant("b", True),
                 "cursor_mode": GLib.Variant("u", _CURSOR_EMBEDDED),
-                "persist_mode": GLib.Variant("u", _PERSIST_UNTIL_REVOKED),
             }
             code, _ = self._portal_request(
                 conn,
@@ -778,7 +777,8 @@ class WaylandPortalVisualNative:
             try:
                 self.start_session()
             except Exception as exc:
-                logger.warning("Wayland portal autostart deferred: %s", exc)
+                reason = getattr(exc, "reason", None) or str(exc)
+                logger.warning("Wayland portal autostart deferred: %s", reason)
 
     def start_session(self, *, timeout_seconds: float = 60.0) -> X11CapabilitySnapshot:
         """Explicitly authorize and open the RemoteDesktop + ScreenCast portal session."""
