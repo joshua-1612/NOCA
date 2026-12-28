@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Joshua Atwater
+# SPDX-License-Identifier: Apache-2.0
+
 """Deterministic unit tests for the Linux Wayland XDG Desktop Portal backend."""
 
 from __future__ import annotations

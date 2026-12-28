@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Joshua Atwater
+# SPDX-License-Identifier: Apache-2.0
+
 """Linux Wayland observation & portal session bridge via XDG Desktop Portals.
 
 Implements the native visual observation contract alongside ``x11.py`` using:
@@ -392,7 +395,6 @@ class PortalSessionBridge:
         self._persist_permission = persist_permission
         self._conn: Any = None
         self._session_handle: str | None = None
-        self._pw_fd: int = -1
         self._streams: tuple[PortalStreamInfo, ...] = ()
         self._capturers: dict[int, _PipeWireStreamCapturer] = {}
         self._pointer_pos: tuple[int, int] = (0, 0)
@@ -721,12 +723,6 @@ class PortalSessionBridge:
             for capturer in self._capturers.values():
                 capturer.close()
             self._capturers.clear()
-            if self._pw_fd >= 0:
-                try:
-                    os.close(self._pw_fd)
-                except OSError:
-                    pass
-                self._pw_fd = -1
             if self._conn is not None and self._session_handle is not None:
                 try:
                     from gi.repository import Gio

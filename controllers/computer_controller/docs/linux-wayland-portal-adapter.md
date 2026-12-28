@@ -34,6 +34,12 @@ startup. Permission restore tokens are persisted with `0600` permissions at
 starts reuse the approved session without re-prompting where supported by the
 compositor.
 
+## Known limitations
+
+- **HiDPI fractional scaling:** Portal stream geometry currently reports
+  `scale=1.0` in logical display coordinates; fractional-scaled outputs may
+  need compositor-level scale normalization in a follow-up pass.
+
 ## Verification
 
 ```bash
