@@ -169,7 +169,15 @@ def resolve_desktop_resource_key(
     effective_env = os.environ if env is None else env
 
     if system == "Linux":
+        session_type = effective_env.get("XDG_SESSION_TYPE", "").strip().lower()
+        wayland_display = effective_env.get("WAYLAND_DISPLAY", "").strip()
         display = effective_env.get("DISPLAY", "").strip()
+        if session_type == "wayland" or (wayland_display and not display):
+            if wayland_display:
+                return canonical_desktop_resource_key(
+                    f"wayland:{wayland_display}"
+                )
+            return None
         if not display:
             return None
         return canonical_desktop_resource_key(f"x11:{display}")

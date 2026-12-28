@@ -1692,6 +1692,308 @@ class _LinuxXTestBackend(_BaseBackend):
         return self._emit(self._x.KeyRelease, keycode)
 
 
+class _LinuxWaylandPortalBackend(_BaseBackend):
+    """Wayland physical-input backend over org.freedesktop.portal.RemoteDesktop."""
+
+    name = "wayland_portal"
+    scroll_button_pairs = False
+    supports_unicode_text = True
+
+    _PORTAL_BUS = "org.freedesktop.portal.Desktop"
+    _PORTAL_PATH = "/org/freedesktop/portal/desktop"
+    _REMOTE_DESKTOP_IFACE = "org.freedesktop.portal.RemoteDesktop"
+
+    _BUTTON_CODES = {
+        MouseButton.LEFT: 0x110,    # BTN_LEFT (272)
+        MouseButton.RIGHT: 0x111,   # BTN_RIGHT (273)
+        MouseButton.MIDDLE: 0x112,  # BTN_MIDDLE (274)
+    }
+
+    _EVDEV_KEYCODES = {
+        "esc": 1,
+        "escape": 1,
+        "1": 2,
+        "2": 3,
+        "3": 4,
+        "4": 5,
+        "5": 6,
+        "6": 7,
+        "7": 8,
+        "8": 9,
+        "9": 10,
+        "0": 11,
+        "-": 12,
+        "minus": 12,
+        "=": 13,
+        "equal": 13,
+        "backspace": 14,
+        "tab": 15,
+        "q": 16,
+        "w": 17,
+        "e": 18,
+        "r": 19,
+        "t": 20,
+        "y": 21,
+        "u": 22,
+        "i": 23,
+        "o": 24,
+        "p": 25,
+        "[": 26,
+        "]": 27,
+        "enter": 28,
+        "return": 28,
+        "ctrl": 29,
+        "control": 29,
+        "ctrlleft": 29,
+        "a": 30,
+        "s": 31,
+        "d": 32,
+        "f": 33,
+        "g": 34,
+        "h": 35,
+        "j": 36,
+        "k": 37,
+        "l": 38,
+        ";": 39,
+        "'": 40,
+        "`": 41,
+        "shift": 42,
+        "shiftleft": 42,
+        "\\": 43,
+        "z": 44,
+        "x": 45,
+        "c": 46,
+        "v": 47,
+        "b": 48,
+        "n": 49,
+        "m": 50,
+        ",": 51,
+        ".": 52,
+        "/": 53,
+        "shiftright": 54,
+        "alt": 56,
+        "altleft": 56,
+        "option": 56,
+        "space": 57,
+        " ": 57,
+        "capslock": 58,
+        "f1": 59,
+        "f2": 60,
+        "f3": 61,
+        "f4": 62,
+        "f5": 63,
+        "f6": 64,
+        "f7": 65,
+        "f8": 66,
+        "f9": 67,
+        "f10": 68,
+        "numlock": 69,
+        "scrolllock": 70,
+        "f11": 87,
+        "f12": 88,
+        "ctrlright": 97,
+        "altright": 100,
+        "home": 102,
+        "up": 103,
+        "pageup": 104,
+        "pgup": 104,
+        "left": 105,
+        "right": 106,
+        "end": 107,
+        "down": 108,
+        "pagedown": 109,
+        "pgdn": 109,
+        "insert": 110,
+        "delete": 111,
+        "del": 111,
+        "win": 125,
+        "winleft": 125,
+        "super": 125,
+        "meta": 125,
+        "command": 125,
+        "winright": 126,
+        "apps": 127,
+        "menu": 127,
+    }
+
+    def __init__(self, *, bridge=None) -> None:
+        self._explicit_bridge = bridge
+
+    def _bridge(self):
+        if self._explicit_bridge is not None:
+            return self._explicit_bridge if self._explicit_bridge.is_open else None
+        from computer_controller.platforms.linux.wayland_portal import (
+            get_active_portal_bridge,
+        )
+
+        return get_active_portal_bridge()
+
+    def probe(self) -> bool:
+        if platform.system() != "Linux":
+            return False
+        bridge = self._bridge()
+        return (
+            bridge is not None
+            and bridge.is_open
+            and bridge.session_handle is not None
+            and bridge.dbus_connection is not None
+            and bool(bridge.streams())
+        )
+
+    @classmethod
+    def _keycode_for(cls, key: str) -> int:
+        normalized = "space" if key == " " else key.strip().lower()
+        return cls._EVDEV_KEYCODES.get(normalized, 0)
+
+    @staticmethod
+    def _keysym_for_utf16(utf16_unit: int) -> int:
+        if 0x20 <= utf16_unit <= 0x7E or 0xA0 <= utf16_unit <= 0xFF:
+            return utf16_unit
+        if 0x0100 <= utf16_unit <= 0xD7FF or 0xE000 <= utf16_unit <= 0xFFFF:
+            return 0x01000000 | utf16_unit
+        return 0
+
+    def supports(
+        self,
+        operation: str,
+        *,
+        keys: tuple[str, ...] = (),
+        text: str | None = None,
+    ) -> bool:
+        if not self.probe():
+            return False
+        if operation in {"key_press", "hotkey", "hold_key"}:
+            return bool(keys) and all(self._keycode_for(k) > 0 for k in keys)
+        if operation == "type":
+            if text is None:
+                return False
+            for ch in text:
+                if ch in {"\b", "\t", "\n", "\r", "\x1b"}:
+                    continue
+                if ch.isascii() and (ch.isalnum() or ch == " "):
+                    continue
+                if ord(ch) > 0xFFFF or self._keysym_for_utf16(ord(ch)) == 0:
+                    return False
+            return True
+        return operation in {
+            "move",
+            "scroll",
+            "click",
+            "mouse_down",
+            "mouse_up",
+            "drag",
+        }
+
+    def screen_size(self) -> tuple[int, int]:
+        bridge = self._bridge()
+        if bridge is None or not bridge.streams():
+            raise RuntimeError("Wayland portal streams are unavailable")
+        streams = bridge.streams()
+        min_x = min(s.raw_x for s in streams)
+        min_y = min(s.raw_y for s in streams)
+        max_x = max(s.raw_x + s.width for s in streams)
+        max_y = max(s.raw_y + s.height for s in streams)
+        return max(1, max_x - min_x), max(1, max_y - min_y)
+
+    def pointer_position(self) -> tuple[int, int]:
+        bridge = self._bridge()
+        if bridge is None:
+            raise RuntimeError("Wayland portal bridge is unavailable")
+        return bridge.pointer_position()
+
+    def _call_portal(self, method: str, signature: str, args: tuple) -> _SubmissionState:
+        bridge = self._bridge()
+        if bridge is None or bridge.session_handle is None or bridge.dbus_connection is None:
+            return _SubmissionState.NOT_SUBMITTED
+        conn = bridge.dbus_connection
+        try:
+            if hasattr(conn, "portal_emit"):
+                # Clean hook for deterministic unit-test fake connections.
+                conn.portal_emit(method, bridge.session_handle, *args)
+                return _SubmissionState.SUBMITTED
+            from gi.repository import Gio, GLib
+
+            conn.call_sync(
+                self._PORTAL_BUS,
+                self._PORTAL_PATH,
+                self._REMOTE_DESKTOP_IFACE,
+                method,
+                GLib.Variant(signature, (bridge.session_handle, {}) + args),
+                None,
+                Gio.DBusCallFlags.NONE,
+                3000,
+                None,
+            )
+            return _SubmissionState.SUBMITTED
+        except Exception:
+            return _SubmissionState.UNKNOWN
+
+    def move(self, x: int, y: int) -> _SubmissionState:
+        bridge = self._bridge()
+        if bridge is None:
+            return _SubmissionState.NOT_SUBMITTED
+        mapped = bridge.map_root_to_stream(int(x), int(y))
+        if mapped is None:
+            return _SubmissionState.NOT_SUBMITTED
+        node_id, local_x, local_y = mapped
+        state = self._call_portal(
+            "NotifyPointerMotionAbsolute",
+            "(oa{sv}udd)",
+            (int(node_id), float(local_x), float(local_y)),
+        )
+        if state == _SubmissionState.SUBMITTED:
+            bridge.record_pointer_position(int(x), int(y))
+        return state
+
+    def button_down(self, button: MouseButton) -> _SubmissionState:
+        code = self._BUTTON_CODES.get(button)
+        if code is None:
+            return _SubmissionState.NOT_SUBMITTED
+        return self._call_portal("NotifyPointerButton", "(oa{sv}iu)", (code, 1))
+
+    def button_up(self, button: MouseButton) -> _SubmissionState:
+        code = self._BUTTON_CODES.get(button)
+        if code is None:
+            return _SubmissionState.NOT_SUBMITTED
+        return self._call_portal("NotifyPointerButton", "(oa{sv}iu)", (code, 0))
+
+    def scroll(self, amount: int, *, horizontal: bool) -> _SubmissionState:
+        if amount == 0:
+            return _SubmissionState.NOT_SUBMITTED
+        axis = 1 if horizontal else 0
+        # Portal vertical axis: positive = down, negative = up (inverse of NOCA positive = up).
+        steps = int(amount) if horizontal else -int(amount)
+        return self._call_portal(
+            "NotifyPointerAxisDiscrete",
+            "(oa{sv}ui)",
+            (axis, steps),
+        )
+
+    def key_down(self, key: str) -> _SubmissionState:
+        keycode = self._keycode_for(key)
+        if keycode <= 0:
+            return _SubmissionState.NOT_SUBMITTED
+        return self._call_portal("NotifyKeyboardKeycode", "(oa{sv}iu)", (keycode, 1))
+
+    def key_up(self, key: str) -> _SubmissionState:
+        keycode = self._keycode_for(key)
+        if keycode <= 0:
+            return _SubmissionState.NOT_SUBMITTED
+        return self._call_portal("NotifyKeyboardKeycode", "(oa{sv}iu)", (keycode, 0))
+
+    def text_down(self, utf16_unit: int) -> _SubmissionState:
+        keysym = self._keysym_for_utf16(utf16_unit)
+        if keysym <= 0:
+            return _SubmissionState.NOT_SUBMITTED
+        return self._call_portal("NotifyKeyboardKeysym", "(oa{sv}iu)", (keysym, 1))
+
+    def text_up(self, utf16_unit: int) -> _SubmissionState:
+        keysym = self._keysym_for_utf16(utf16_unit)
+        if keysym <= 0:
+            return _SubmissionState.NOT_SUBMITTED
+        return self._call_portal("NotifyKeyboardKeysym", "(oa{sv}iu)", (keysym, 0))
+
+
 class _MacQuartzBackend(_BaseBackend):
     name = "quartz"
 
@@ -2438,6 +2740,7 @@ _BACKEND_FACTORIES: dict[str, Callable[[], _InputBackend]] = {
     "pyautogui": _PyAutoGUIBackend,
     "sendinput": _WindowsSendInputBackend,
     "xlib_xtest": _LinuxXTestBackend,
+    "wayland_portal": _LinuxWaylandPortalBackend,
     "quartz": _MacQuartzBackend,
 }
 _BACKEND_CACHE: dict[str, _InputBackend] = {}
@@ -2596,7 +2899,7 @@ def get_input_backend_status() -> dict[str, object]:
 
     loaded_backends = {
         name: _load_backend(name)
-        for name in ("sendinput", "xlib_xtest", "quartz", "pyautogui")
+        for name in ("sendinput", "xlib_xtest", "wayland_portal", "quartz", "pyautogui")
     }
     availability = {
         name: backend is not None for name, backend in loaded_backends.items()
@@ -2637,6 +2940,21 @@ def get_input_backend_status() -> dict[str, object]:
         operation_available[name]
         for name in ("key_press", "hotkey", "hold_key", "type")
     )
+    if platform.system() == "Linux" and availability["wayland_portal"]:
+        portal = loaded_backends["wayland_portal"]
+        mouse_available = desktop_available and all(
+            portal.supports(name)
+            for name in ("move", "scroll", "click", "drag")
+        )
+        keyboard_available = desktop_available and all(
+            portal.supports(name, keys=keys, text=text)
+            for name, keys, text in (
+                ("key_press", ("a",), None),
+                ("hotkey", ("ctrl", "a"), None),
+                ("hold_key", ("shift",), None),
+                ("type", (), "a"),
+            )
+        )
     if platform.system() == "Darwin" and availability["quartz"]:
         quartz = loaded_backends["quartz"]
         mouse_available = desktop_available and all(
@@ -2660,6 +2978,7 @@ def get_input_backend_status() -> dict[str, object]:
         "backend_selection_order": operation_order,
         "sendinput_available": availability["sendinput"],
         "xtest_available": availability["xlib_xtest"],
+        "wayland_portal_available": availability["wayland_portal"],
         "quartz_available": availability["quartz"],
         "pyautogui_available": availability["pyautogui"],
     }

@@ -222,10 +222,12 @@ async def lifespan(app: FastAPI):
             LINUX_PROVIDER,
             LinuxVisualAdapter,
         )
-        from computer_controller.platforms.linux.x11 import X11VisualNative
+        from computer_controller.platforms.linux.wayland_portal import (
+            create_linux_visual_native,
+        )
 
-        native = X11VisualNative()
-        if config.linux_visual_successor_delay_ms:
+        native = create_linux_visual_native()
+        if config.linux_visual_successor_delay_ms and hasattr(native, "watch_repaint"):
             watch_repaint = partial(
                 native.watch_repaint,
                 limit_ms=config.linux_visual_successor_delay_ms,
@@ -234,7 +236,7 @@ async def lifespan(app: FastAPI):
             native=native,
             scheduler=scheduler,
         )
-        visual_provider = LINUX_PROVIDER
+        visual_provider = getattr(native, "provider", LINUX_PROVIDER)
         visual_platform = AdapterPlatform.LINUX
         visual_valid_keys = _LINUX_VISUAL_KEYS
         visual_key_aliases = _COMMON_VISUAL_KEY_ALIASES
