@@ -604,23 +604,6 @@ class PortalSessionBridge:
                 self.close()
                 raise X11Unavailable("portal_streams_unavailable")
 
-            # Open the shared PipeWire remote FD for this session.
-            reply_variant, fd_list = conn.call_with_unix_fd_list_sync(
-                _PORTAL_BUS_NAME,
-                _PORTAL_OBJECT_PATH,
-                _SCREENCAST_IFACE,
-                "OpenPipeWireRemote",
-                GLib.Variant("(oa{sv})", (session_handle, {})),
-                GLib.VariantType("(h)"),
-                Gio.DBusCallFlags.NONE,
-                10000,
-                None,
-                None,
-            )
-            fd_index = int(reply_variant.unpack()[0])
-            pw_fd = int(fd_list.steal_fds()[fd_index])
-            self._pw_fd = pw_fd
-
             parsed_streams: list[PortalStreamInfo] = []
             for idx, entry in enumerate(raw_streams):
                 node_id = int(entry[0])
@@ -629,7 +612,31 @@ class PortalSessionBridge:
                 size = props.get("size") or (0, 0)
                 raw_x, raw_y = int(pos[0]), int(pos[1])
                 width, height = int(size[0]), int(size[1])
-                capturer = _PipeWireStreamCapturer(pw_fd, node_id)
+                mapping_id = str(props.get("mapping_id") or "").strip()
+                display_id = mapping_id or f"wayland-{node_id}"
+                # Open an independent PipeWire remote socket FD per stream so
+                # multiple pipewiresrc pipelines never contend on one socket.
+                reply_variant, fd_list = conn.call_with_unix_fd_list_sync(
+                    _PORTAL_BUS_NAME,
+                    _PORTAL_OBJECT_PATH,
+                    _SCREENCAST_IFACE,
+                    "OpenPipeWireRemote",
+                    GLib.Variant("(oa{sv})", (session_handle, {})),
+                    GLib.VariantType("(h)"),
+                    Gio.DBusCallFlags.NONE,
+                    10000,
+                    None,
+                    None,
+                )
+                fd_index = int(reply_variant.unpack()[0])
+                stream_fd = int(fd_list.steal_fds()[fd_index])
+                try:
+                    capturer = _PipeWireStreamCapturer(stream_fd, node_id)
+                finally:
+                    try:
+                        os.close(stream_fd)
+                    except OSError:
+                        pass
                 self._capturers[node_id] = capturer
                 if width <= 0 or height <= 0:
                     probe_img = capturer.grab(timeout_seconds=3.0)
@@ -637,7 +644,7 @@ class PortalSessionBridge:
                 parsed_streams.append(
                     PortalStreamInfo(
                         node_id=node_id,
-                        display_id=f"wayland-{node_id}",
+                        display_id=display_id,
                         raw_x=raw_x,
                         raw_y=raw_y,
                         width=width,
